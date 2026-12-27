@@ -1,45 +1,111 @@
-DONE: 
-- choose rendering library (SDL3)
-- REWRITE in c++ (11 or 17)
-- make a window
-- triangle
-- better object system
-- remove utils.h
-- namespace 1g
-- ANOTHER rendering library (GLFW + GLAD (only OpenGL 4.6))
-- figure out EBO https://github.com/HanaDigital/OpenGL-Quickstart-Template
+A Simple LightWeight Cross-Platform Game Engine written in C that supports Vulkan 1.2.
+The engine should:
+- Have all its .c source files in the src folder.
+- Have all its .h header files in the include folder.
+- Have all its compiled files (executable, .a libraries, .o objects) in the bin folder.
+- Use GNU Make as its build system.
+- Use GNU GCC as its compilder.
+- Use as little libraries as possible. (Lightweight/small/simple/Low-level graphics/system libraries are allowed. e.g. X11, WinAPI, Android API, SDL, GLFW, VULKAN, etc.)
+- Be possible to link completly statically. (It should still work on a system without static libraries. Check for each one of the libraries and if there is no static one than use the dynamic one.)
+- Be Multi-threaded.
+- Be Cross-platform. It should work on Linux, Windows and Android.
+- Produce as fast and optimized binaries as possible.
+- Use Vulkan 1.2 as its graphics API (I need it to support this device https://vulkan.gpuinfo.org/displayreport.php?id=43101#device)
+- Display a native resizable interactive window.
+- Work like a library that you link your real game with (just adding components).
+- Call a function scene_load that returns a Scene with all game objects loaded by the game.
+- Have the main/rendering loop done by the engine.
 
 TODO:
 
-PseudoECS:
+- DA(T) macro that translates to just T* but signifies that this pointer is a Dynamic Array that has a header (size_t count, capacity) before the array data. There should be at least DA_COUNT(da), DA_CAPACITY(da), DA_APPEND(da, elem), DA_REMOVE(da, idx), DA_REMOVE_RANGE(da, start, end), DA_INSERT(da, idx, elem), DA_ALLOC(da, size), DA_RESIZE(da, size), DA_LAST(da) macros/functions. The DA_REMOVE functions should work unordered for performance and have a DA_REMOVE_ORDERED counterparts.
+- Input system: query for keyboard key state (down,down_now (this frame), up, up_now (this frame)),
+ query the mouse position / mouse delta (mouse delta should be available even if the mouse is locked/hidden),
+ query the mouse button state (same as keyboard states),
+ functions to lock/hide the mouse cursor (e.g. as in FPS games)
+- Math functions e.g. Vectors (Vector2, Vector3, Vector4, also integer variants),
+ 3D Rotors, Forward Right and Up Vector from Rotor (Rotors as in https://marctenbosch.com/quaternions not quaternions)
+- Load .obj as a Mesh
+- Load .glb (glTF 2.0) as a Mesh and optionally a Rig (Rig as in skeleton for skinned mesh rendering)
+- Load .png as a Texture
+- Shader support on Renderer Components with SPIR-V (compiled from shaders written in GLSL)
+- The Engine default shaders should use Phong rendering (with all parameters e.g. textures, UV, mettalic, specular, etc.)
+- Transform Component (3D position, rotation, scale)
+- Camera Component (That uses data from the Transform Component)
+- MeshRenderer Component (That uses data from the Transform Component and Can apply a shader to the rendered Mesh)
+- SkinnedMeshRenderer Component (It should render a SkinnedMesh like the MeshRenderer but with Bones from a Rig. Like a character that has animated limbs.
+ The SkinnedMeshRenderer should deform the Mesh around the Bones to keep the Mesh shaped like the Bones.)
+- TextRenderer Component that renders a string using a ttf font in the 3D Scene using the Transform Component.
+ The text string, the font size and a string with the path to the font should be passed to the textrenderer_component_new function
+ and stored in the TextRenderers Component data (with the ability to modify them at runtime).
+- SpriteRenderer Component that renders a sprite using a texture in the 3D Scene using the Transform Component.
+ The texture should be passed to the spriterenderer_compoenent_new function
+ and stored in the SpriteRenderers Component data (with the ability to modify them at runtime).
+- GUI System: UI_TextRenderer that will work like the normal TextRenderer but will display itself in 2D on the screen instead of the 3D Scene.
+ It should use the Transform position as normalized (0.0...1.0) coordinates that the engine would convert to pixels on the screen.
+ It should use the Transform scale as the final scaling of the rendered text (scaling happens after rendering of the text before blitting it on the screen).
+ UI_SpriteRenderer that will work like the normal SpriteRenderer but will display itself in 2D on the screen instead of the 3D Scene.
+ It should use the Transform position as normalized (0.0...1.0) coordinates that the engine would convert to pixels on the screen.
+ It sohuld use the Transform scale as the percentage (0.0...1.0) of the screen to fill.
+- Physics Engine: Colliders (Components that describe the shape of the objects collisions
+ e.g. SphereCollider, BoxCollider, MeshCollider),
+ RigidBody Component that actually computes the physics and adds the actual collisions between objects with it and colliders.
+ The RigidBody Component should have a mass field, a gravity field and a static field (static means that the Collider still works
+ but the object can not be moved even if something tries to),
+ SoftBody Component that spawns a GameObject at every joint position of a given Rig with a given Collider and a
+ RigidBody Component and connents them with spings so they behave like one softbody object.
+ The SoftBody Component should have a field for the Collider type (e.g. Box, Sphere, etc.) of the joint objects and the RigidBody properties of the joint objects
+ (e.g. mass).
+ Fluid Component that is a particle based fluid simulation. The fluid should collide with all other Collider Components.
+ The Fuild Component should have a field for the fluid viscosity, color and a function to spawn a fluid particle at a given position and with given velocity.
+ The Fluid should be rendered using a raymarching shader and look like a realistic fluid.
+- Sound System: Audio_Clip that should hold the actual audio data and can be loaded in RAM or streaming from Disk,
+ Functions to play/stop/pause/resume an Audio_Clip,
+ Audio_Source component that should contain a Audio_Clip and all Audio_Clip functions but play it at its Transform position.
 
-struct GameObject {
-    UnorderedVector<Component> components
-}
+Pseudo code (API) for ECS:
+
+struct GameObject;
 struct Component {
-    void* data
-    void (*init)()
-    void (*deinit)()
-    void (*update)(double)
-    void (*render)()
+    GameObject* gameobject; // The GameObject this Component is attached to
+    uint32_t audio_priority; // Set inside the init function. The engine will process the audio from the lowest to highest and when they are the same then it does not matter (e.g. all Audio_Source components have priority 0 and all effects have 1 and greater)
+    void*  data; // Component specific data
+    // Functions should take some engine state/context as a argument if nesessary
+    void*  (*init)(); // Called when the component is created
+    void   (*deinit)(void*); // Called when the component is destroyed/unloaded
+    void   (*update)(void*, double); // Called every frame with delta time of it
+    void   (*render)(void*); // Called every frame when rendering
+    float* (*process_audio)(void*, float*) // Called every time processing a new audio buffer with the audio buffer returned by previous components
 }
-// Maybe by pointer?
-Component new_example_component() {
-    Component comp = Component{0};
-    comp.data = malloc(sizeof(example_component_data))
-    comp.init = example_component_init;
-    comp.deinit = example_component_deinit;
-    comp.update = example_component_update;
-    comp.render = example_component_render;
-    // Maybe call comp.init?
-    return comp;
+struct Scene;
+struct GameObject {
+    Scene* scene; // The Scene this GameObject is in
+    DA(Component) components;
+}
+struct Scene {
+    DA(GameObject*) gameobjects; // Every gameobject is allocated separately so it does not invalidate the component pointers when one it destroyed.
 }
 
-- back to Good Old C
-- camera component
-- add rendering fuctions to renderer class
-- UI and separation between the Engine and the Editor
-- load .obj
-- textures
+#define COMPONENT_APPEND(comp, object) DA_APPEND((object).components, Component{0}); DA_LAST((object).components)->gameobject = (object); DA_LAST((object).components)->data = malloc(sizeof(comp _component_data)); DA_LAST((object).components)->init = comp _component_init; DA_LAST((object).components)->deinit = comp _component_deinit; DA_LAST((object).components)->update = comp _component_update; DA_LAST((object).components)->render = comp _component_render; DA_LAST((object).components)->process_audio = comp _process_audio; DA_LAST((object).components)->init() 
 
-- Shader support with OpenCL or HLSL compiling to GLSL or SPIRV....
+void* example_component_init() {
+    // init
+}
+void example_component_deinit(void* data) {
+    // deinit
+}
+void example_component_update(double dt) {
+    // update
+}
+void example_component_render() {
+    // render
+}
+float* example_component_process_audio(float* buffer) {
+    // process audio
+}
+
+struct Transform_Component_Data {
+    Vector3 position; // 3D Position
+    Vector3 scale; // 3D Scale
+    Vector4 rotation; // 3D Rotation represented by a 3D Rotor
+}
