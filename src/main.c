@@ -4,21 +4,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-int main(int argc, char *argv[]) {
-    // 1. Initialize SDL and create window
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        printf("Failed to init SDL: %s\n", SDL_GetError());
-        return 1;
-    }
-    SDL_Window *window = SDL_CreateWindow("SDL3 Vulkan Black", 800, 600, SDL_WINDOW_VULKAN);
-    if (!window) {
-        printf("Failed to create window: %s\n", SDL_GetError());
-        return 1;
-    }
+#define UNUSED(v) (void)(v)
+#define ARR_LEN(arr) (sizeof(arr) / sizeof(arr[0]))
 
-    // 2. Create Vulkan Instance
+void error(const char* msg) {
+    fprintf(stderr, "%s\n", msg);
+    exit(1);
+}
+
+void error_sdl(const char* msg) {
+    fprintf(stderr, "%s\nSDL_Error: %s\n", msg, SDL_GetError());
+    exit(1);
+}
+
+int main(int argc, char* argv[]) {
+    UNUSED(argc); UNUSED(argv);
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) error_sdl("Failed to initizalize SDL3!\n");
+    SDL_Window* window = SDL_CreateWindow("1G Engine", 800, 600, SDL_WINDOW_VULKAN);
+    if (!window) error_sdl("Failed to create the window!\n");
+
     Uint32 ext_count = 0;
-    const char *const *extensions = SDL_Vulkan_GetInstanceExtensions(&ext_count);
+    const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&ext_count);
     VkInstanceCreateInfo ici = {0};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ici.enabledExtensionCount = ext_count;
@@ -27,40 +34,92 @@ int main(int argc, char *argv[]) {
     VkInstance instance;
     vkCreateInstance(&ici, NULL, &instance);
 
-    // 3. Create Window Surface
     VkSurfaceKHR surface;
     SDL_Vulkan_CreateSurface(window, instance, NULL, &surface);
 
-    // 4. Pick Physical Device (just grab the first one)
     uint32_t gpu_count = 0;
     vkEnumeratePhysicalDevices(instance, &gpu_count, NULL);
-    VkPhysicalDevice physical_device;
-    vkEnumeratePhysicalDevices(instance, &gpu_count, &physical_device);
+    VkPhysicalDevice* physical_devices = malloc(sizeof(VkPhysicalDevice) * gpu_count);
+    vkEnumeratePhysicalDevices(instance, &gpu_count, physical_devices);
 
-    // 5. Find Graphics Queue Family
+    VkPhysicalDevice physical_device;
+    bool found_physical_device = false;
+    for(uint32_t i = 0; i < gpu_count; i++) {
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(physical_devices[i], &properties);
+        printf("Device %d: %s\n", i, properties.deviceName);
+        if(properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+            printf("Selected device %d: %s!\n", i, properties.deviceName);
+            physical_device = physical_devices[i];
+            found_physical_device = true;
+            break;
+        }
+    }
+    if(!found_physical_device) {
+        if(gpu_count > 0) {
+            printf("Could not find a dedicated GPU so selected the device 0!\n");
+            physical_device = physical_devices[0];
+        } else {
+            error("Could not find any Vulkan capable GPUs in your system!");
+        }
+    }
+    free(physical_devices);
+
+    VkSurfaceCapabilitiesKHR caps;
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &caps);
+
+    uint32_t fmt_count = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &fmt_count, NULL);
+    VkSurfaceFormatKHR* formats = malloc(sizeof(VkSurfaceFormatKHR) * fmt_count);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &fmt_count, formats);
+    VkSurfaceFormatKHR format;
+    bool found_format = false;
+    for(uint32_t i = 0; i < fmt_count; i++) {
+        printf("Format %d: %d, %d\n", i, formats[i].format, formats[i].colorSpace);
+        if(formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR && (
+           formats[i].format == VK_FORMAT_B8G8R8A8_SRGB ||
+           formats[i].format == VK_FORMAT_R8G8B8A8_SRGB
+           )) {
+            printf("Selected format %d: %d, %d!\n", i, formats[i].format, formats[i].colorSpace);
+            format = formats[i];
+            found_format = true;
+            break;
+        }
+    }
+    if(!found_format) {
+        if(fmt_count > 0) {
+            printf("Could not find a 8bit RGBA/BGRA sRGB format so selected the format 0!\n");
+            format = formats[0];
+        } else {
+            error("Could not find any Vulkan surface formats for your GPU!");
+        }
+    }
+    free(formats);
+
+    VkExtent2D extent = caps.currentExtent;
+
     uint32_t qf_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, NULL);
-    VkQueueFamilyProperties *qf_props = malloc(sizeof(VkQueueFamilyProperties) * qf_count);
+    VkQueueFamilyProperties* qf_props = malloc(sizeof(VkQueueFamilyProperties) * qf_count);
     vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, qf_props);
     
-    uint32_t graphics_family = 0;
+    uint32_t queue_family_idx = 0;
     for (uint32_t i = 0; i < qf_count; i++) {
         if (qf_props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-            graphics_family = i;
+            queue_family_idx = i;
             break;
         }
     }
     free(qf_props);
 
-    // 6. Create Logical Device
     float queue_priority = 1.0f;
     VkDeviceQueueCreateInfo qci = {0};
     qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    qci.queueFamilyIndex = graphics_family;
+    qci.queueFamilyIndex = queue_family_idx;
     qci.queueCount = 1;
     qci.pQueuePriorities = &queue_priority;
 
-    const char *device_exts[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    const char* device_exts[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
     VkDeviceCreateInfo dci = {0};
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dci.queueCreateInfoCount = 1;
@@ -72,19 +131,33 @@ int main(int argc, char *argv[]) {
     vkCreateDevice(physical_device, &dci, NULL, &device);
     
     VkQueue queue;
-    vkGetDeviceQueue(device, graphics_family, 0, &queue);
+    vkGetDeviceQueue(device, queue_family_idx, 0, &queue);
 
-    // 7. Create Swapchain
-    VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &caps);
-    VkExtent2D extent = caps.currentExtent;
-
-    uint32_t fmt_count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &fmt_count, NULL);
-    VkSurfaceFormatKHR *formats = malloc(sizeof(VkSurfaceFormatKHR) * fmt_count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &fmt_count, formats);
-    VkSurfaceFormatKHR format = formats[0]; // Just pick the first available format
-    free(formats);
+    uint32_t present_mode_count;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface, &present_mode_count, NULL);
+    VkPresentModeKHR* present_modes = malloc(sizeof(VkPresentModeKHR) * present_mode_count);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface, &present_mode_count, present_modes);
+    VkPresentModeKHR present_modes_priority[] = {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_KHR};
+    VkPresentModeKHR present_mode;
+    bool found_present_mode = false;
+    for(uint32_t p = 0; p < ARR_LEN(present_modes_priority) && !found_present_mode; p++) {
+        for(uint32_t i = 0; i < present_mode_count && !found_present_mode; i++) {
+            if(present_modes[i] == present_modes_priority[p]) {
+                printf("Selected present mode %d: %d!\n", i, present_modes[i]);
+                present_mode = present_modes[i];
+                found_present_mode = true;
+            }
+        }
+    }
+    if(!found_present_mode) {
+        if(present_mode_count > 0) {
+            printf("Could not find a immediate/mailbox/fifo present mode so selected the present mode 0!\n");
+            present_mode = present_modes[0];
+        } else {
+            error("Could not find any Vulkan present modes for your this window on your GPU!");
+        }
+    }
+    free(present_modes);
 
     VkSwapchainCreateInfoKHR sci = {0};
     sci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
@@ -97,20 +170,19 @@ int main(int argc, char *argv[]) {
     sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform = caps.currentTransform;
-    sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    sci.presentMode = VK_PRESENT_MODE_FIFO_KHR; // V-Sync
+    sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; // Treat this window as opaque always for optimization
+    sci.presentMode = present_mode;
     sci.clipped = VK_TRUE;
 
     VkSwapchainKHR swapchain;
     vkCreateSwapchainKHR(device, &sci, NULL, &swapchain);
 
-    // 8. Get Swapchain Images & Image Views
     uint32_t img_count = 0;
     vkGetSwapchainImagesKHR(device, swapchain, &img_count, NULL);
-    VkImage *images = malloc(sizeof(VkImage) * img_count);
+    VkImage* images = malloc(sizeof(VkImage) * img_count);
     vkGetSwapchainImagesKHR(device, swapchain, &img_count, images);
 
-    VkImageView *views = malloc(sizeof(VkImageView) * img_count);
+    VkImageView* views = malloc(sizeof(VkImageView) * img_count);
     for (uint32_t i = 0; i < img_count; i++) {
         VkImageViewCreateInfo ivci = {0};
         ivci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -123,7 +195,6 @@ int main(int argc, char *argv[]) {
         vkCreateImageView(device, &ivci, NULL, &views[i]);
     }
 
-    // 9. Create Render Pass
     VkAttachmentDescription attachment = {0};
     attachment.format = format.format;
     attachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -151,7 +222,6 @@ int main(int argc, char *argv[]) {
     VkRenderPass render_pass;
     vkCreateRenderPass(device, &rpci, NULL, &render_pass);
 
-    // 10. Create Framebuffers
     VkFramebuffer *framebuffers = malloc(sizeof(VkFramebuffer) * img_count);
     for (uint32_t i = 0; i < img_count; i++) {
         VkFramebufferCreateInfo fbci = {0};
@@ -165,13 +235,12 @@ int main(int argc, char *argv[]) {
         vkCreateFramebuffer(device, &fbci, NULL, &framebuffers[i]);
     }
 
-    // 11. Create Command Buffer
-    VkCommandPoolCreateInfo pcci = {0};
-    pcci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    pcci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    pcci.queueFamilyIndex = graphics_family;
+    VkCommandPoolCreateInfo cpci = {0};
+    cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    cpci.queueFamilyIndex = queue_family_idx;
     VkCommandPool cmd_pool;
-    vkCreateCommandPool(device, &pcci, NULL, &cmd_pool);
+    vkCreateCommandPool(device, &cpci, NULL, &cmd_pool);
 
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -181,7 +250,6 @@ int main(int argc, char *argv[]) {
     VkCommandBuffer cmd;
     vkAllocateCommandBuffers(device, &cbai, &cmd);
 
-    // 12. Create Sync Objects
     VkSemaphoreCreateInfo sci_sem = {0};
     sci_sem.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     VkFenceCreateInfo fci = {0};
@@ -194,7 +262,6 @@ int main(int argc, char *argv[]) {
     vkCreateSemaphore(device, &sci_sem, NULL, &render_finished);
     vkCreateFence(device, &fci, NULL, &in_flight);
 
-    // 13. Main Loop
     bool running = true;
     while (running) {
         SDL_Event event;
@@ -223,14 +290,17 @@ int main(int argc, char *argv[]) {
         rpbi.pClearValues = &clear_color;
 
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+
+        // TODO: add things to render pass
+
         vkCmdEndRenderPass(cmd);
         vkEndCommandBuffer(cmd);
 
+        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo submit_info = {0};
         submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit_info.waitSemaphoreCount = 1;
         submit_info.pWaitSemaphores = &img_available;
-        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         submit_info.pWaitDstStageMask = &wait_stage;
         submit_info.commandBufferCount = 1;
         submit_info.pCommandBuffers = &cmd;
@@ -252,7 +322,6 @@ int main(int argc, char *argv[]) {
 
     vkDeviceWaitIdle(device);
 
-    // 14. Cleanup
     vkDestroySemaphore(device, img_available, NULL);
     vkDestroySemaphore(device, render_finished, NULL);
     vkDestroyFence(device, in_flight, NULL);
