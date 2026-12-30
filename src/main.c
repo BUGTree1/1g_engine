@@ -262,6 +262,23 @@ int main(int argc, char* argv[]) {
     vkCreateSemaphore(device, &sci_sem, NULL, &render_finished);
     vkCreateFence(device, &fci, NULL, &in_flight);
 
+    uint32_t vertex_count = 3;
+    uint32_t instance_count = 1;
+    float vertices[] = {0, 0, 0};
+
+    VkBuffer vertex_buffer;
+    VkBufferCreateInfo vertex_buffer_info = {0};
+    vertex_buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    vertex_buffer_info.flags = 0;
+    vertex_buffer_info.size = sizeof(vertices);
+    vertex_buffer_info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    vertex_buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    vertex_buffer_info.queueFamilyIndexCount = 1;
+    vertex_buffer_info.pQueueFamilyIndices = &queue_family_idx;
+    vkCreateBuffer(device, &vertex_buffer_info, NULL, &vertex_buffer);
+
+    
+
     bool running = true;
     while (running) {
         SDL_Event event;
@@ -290,8 +307,14 @@ int main(int argc, char* argv[]) {
         rpbi.pClearValues = &clear_color;
 
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+        //vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 
         // TODO: add things to render pass
+
+        VkDeviceSize offsets[] = {0};
+        vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer, offsets);
+        
+        vkCmdDraw(cmd, vertex_count, instance_count, 0, 0);
 
         vkCmdEndRenderPass(cmd);
         vkEndCommandBuffer(cmd);
